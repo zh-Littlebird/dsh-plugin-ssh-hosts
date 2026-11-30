@@ -304,7 +304,7 @@ export function registerHostTools(ctx: Context, deps: ToolDeps): void {
     defineTool<ListArgs, { hosts: HostView[]; count: number; nextStep: string | null }>({
       name: 'ssh_host_list',
       description:
-        'List every configured SSH server with redacted connection metadata, credential availability, fingerprint state, read-only flag, read/edit path policy, the shared temp directory, and declared service directories. ' +
+        'List the SSH servers available to you with redacted connection metadata, credential availability, fingerprint state, read-only flag, read/edit path policy, the shared temp directory, and declared service directories. ' +
         'Call it before running a command when the server name is unknown; use ssh_services for a focused service list. Passwords, private keys, and key-file contents are never included. ' +
         'Each host shows its tempDir: that directory is readable and writable by default, so put process/scratch files there and remove them when done instead of writing them into service directories.',
       parameters: {},
@@ -364,7 +364,7 @@ export function registerHostTools(ctx: Context, deps: ToolDeps): void {
     defineTool<ServicesArgs, { services: ServiceView[]; count: number }>({
       name: 'ssh_services',
       description:
-        'List the declared service directories of one server or every server. Call it before inspecting, building, restarting, or editing a service so you know which directory belongs to which service. ' +
+        'List the declared service directories of one server, or of every server available to you. Call it before inspecting, building, restarting, or editing a service so you know which directory belongs to which service. ' +
         'Each entry carries server alias, service name, directory, and optional description, startCommand, logPath, and port. It reads local inventory only and never contacts the server.',
       parameters: {
         server: { type: 'string', description: 'Host id or alias. Omit to list services for every host.' },

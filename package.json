@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-ssh-hosts",
-  "version": "1.2.0",
-  "description": "Manage multiple Linux servers over SSH: host inventory, command execution (including a per-host sudo policy), remote file read/write, upload/download, human approval for risky commands, automatic grants in full-access sessions, and encrypted credentials that never reach the model. Ships a Web panel for command history and a Web page for manually adding, editing, testing, and provisioning servers.",
+  "version": "1.3.0",
+  "description": "Manage multiple Linux servers over SSH: host inventory, command execution (including a per-host sudo policy), remote file read/write, upload/download, human approval for risky commands, automatic grants in full-access sessions, a per-host \"hide from the model\" switch, and encrypted credentials that never reach the model. Ships a Web panel for command history and a Web page for manually adding, editing, testing, and provisioning servers.",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",

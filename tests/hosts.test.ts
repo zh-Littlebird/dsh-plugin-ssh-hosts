@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
-import { HostStore, toHostView } from '../src/hosts.js'
+import { HostStore, toHostView, toManagedHostView } from '../src/hosts.js'
 import { tempDir } from './helpers.js'
 
 test('adds, lists, updates, removes, and persists hosts', async () => {
@@ -237,4 +237,58 @@ test('rejects duplicate aliases loaded from disk', async () => {
   )
   const store = new HostStore(dir)
   await assert.rejects(() => store.load(), /重复别名/)
+})
+
+test('persists the user-managed model-visibility flag and locks it against the tool', async () => {
+  const dir = await tempDir()
+  const store = new HostStore(dir)
+  const host = await store.add({
+    alias: 'ledger',
+    host: '10.0.0.41',
+    username: 'deploy',
+    authType: 'password',
+    hiddenFromModel: true,
+  })
+  assert.equal(host.hiddenFromModel, true)
+  assert.equal(toManagedHostView(host, 'available').hiddenFromModel, true)
+  assert.ok(
+    !JSON.stringify(toHostView(host, 'available')).includes('hiddenFromModel'),
+    'the model-facing view never carries the visibility flag',
+  )
+
+  const reloaded = await new HostStore(dir).load()
+  assert.equal(reloaded[0]?.hiddenFromModel, true, 'the flag is durable')
+
+  const shown = await store.updateManaged(host.id, { hiddenFromModel: false })
+  assert.equal(shown.hiddenFromModel, false)
+  const hiddenAgain = await store.updateManaged(host.id, { hiddenFromModel: true })
+  assert.equal(hiddenAgain.hiddenFromModel, true)
+
+  // A model tool must not be able to flip it, even by forcing the field through.
+  await assert.rejects(() => store.update(host.id, { hiddenFromModel: false } as never), /VISIBILITY_LOCKED/)
+  assert.equal((await new HostStore(dir).load())[0]?.hiddenFromModel, true)
+})
+
+test('an inventory written before the flag existed stays visible', async () => {
+  const dir = await tempDir()
+  const record = {
+    id: 'host_00000004',
+    alias: 'legacy',
+    host: '10.0.0.42',
+    port: 22,
+    username: 'u',
+    auth: { type: 'password', secretRef: 'host:host_00000004:password' },
+    fingerprint: null,
+    fingerprintPolicy: 'strict',
+    allowedPaths: ['~'],
+    deniedPaths: [],
+    readOnly: false,
+    tags: [],
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  }
+  await writeFile(join(dir, 'hosts.json'), JSON.stringify({ version: 1, hosts: [record] }), 'utf8')
+  const loaded = await new HostStore(dir).load()
+  assert.equal(loaded[0]?.hiddenFromModel, false)
+  assert.equal(toManagedHostView(loaded[0]!, 'available').hiddenFromModel, false)
 })

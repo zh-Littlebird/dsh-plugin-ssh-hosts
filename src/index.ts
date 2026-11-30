@@ -16,6 +16,7 @@ import type { ApprovalRequest, ApprovalService, ToolDeps } from './deps.js'
 import { ensureDir } from './fs-util.js'
 import { registerHistoryRoute } from './history.js'
 import { HostStore } from './hosts.js'
+import { createModelHostStore } from './model-store.js'
 import { createDebugLogger } from './redact.js'
 import { SecretStore } from './secrets.js'
 import { SessionConsentGate } from './session-consent.js'
@@ -44,6 +45,9 @@ export function apply(ctx: Context, rawConfig: Partial<SshHostsConfig> | undefin
   const store = new HostStore(dataDir)
   const secrets = new SecretStore({ dir: dataDir, backend: config.secretsBackend, envPrefix: config.envPrefix })
   const audit = new AuditLog(dataDir, config.audit)
+  // The model half of the plugin only ever sees this facade: hosts the user
+  // marked "对模型隐藏" do not exist for it. The Web routes below keep `store`.
+  const modelStore = createModelHostStore(store, { audit, debug })
 
   const resolveCredentials = async (host: HostRecord): Promise<ResolvedCredentials> => {
     if (host.auth.type === 'password') {
@@ -135,11 +139,14 @@ export function apply(ctx: Context, rawConfig: Partial<SshHostsConfig> | undefin
     sandbox: sandboxPolicyService ?? optionalService(ctx, 'sandboxPolicy'),
   }))
 
-  const deps: ToolDeps = { config, dataDir, store, secrets, manager, audit, approval, trust, debug }
+  const deps: ToolDeps = { config, dataDir, store: modelStore, secrets, manager, audit, approval, trust, debug }
 
   const sessionConsent = new SessionConsentGate(config, approval, debug, async (server) => {
     try {
-      const host = await store.find(server)
+      // Resolved through the model-facing store on purpose: a hidden host must
+      // not produce an approval prompt, because the prompt itself would show the
+      // model its alias, address, and login user.
+      const host = await modelStore.find(server)
       return { id: host.id, alias: host.alias, host: host.host, username: host.username }
     } catch {
       // Unknown hosts fall through to the tool's own HOST_NOT_FOUND error; we

@@ -32,6 +32,7 @@
 | 命令历史面板 | Web 侧栏底部的「SSH 命令历史」按钮 + 抽屉面板：按时间倒序列出所有动作，可按服务器/动作/失败/关键字筛选，5 秒自动刷新；服务器按 IP 归并、显示当前别名，改别名不会多出一台服务器 |
 | 服务器管理页面 | Web 侧栏「SSH 服务器」页面：手动添加、编辑、测试、删除服务器，录入/清除密码或私钥口令；写接口只接受本机回环请求 |
 | 只读服务器 | `readOnly: true` 时拒绝 `ssh_exec` 和远端写入，只允许读取/下载 |
+| 对模型隐藏（可选） | 每台服务器可单独勾选「对模型隐藏」：模型侧完全等同不存在——清单/服务里不出现，按别名或 id 调用一律 `HOST_NOT_FOUND`。Web 页面仍可见、可编辑、可测试，模型工具无权修改这个开关 |
 
 ---
 
@@ -328,7 +329,7 @@ config:
 
 ## 5. 工具参考
 
-所有工具名以 `ssh_` 开头。`server` 参数可传主机 `id` 或 `alias`；找不到时会列出当前所有别名。
+所有工具名以 `ssh_` 开头。`server` 参数可传主机 `id` 或 `alias`；找不到时会列出当前所有别名。被用户标记「对模型隐藏」的主机对所有 `ssh_*` 工具等同于不存在：清单里不出现，按别名/id 调用与拼错完全一样（提示里只列可见别名）。
 
 ### 5.1 `ssh_host_list`
 
@@ -339,6 +340,8 @@ config:
 其中 `sudo` 是脱敏视图：`{ mode: "off" | "nopasswd" | "password", user, passwordConfigured }`，永远不含密码。`tempDir` 是插件配置的临时目录（默认 `/tmp`，已默认授予读写；`null` 表示已关闭），`allowedPaths`/`editablePaths` 仍是主机记录里的原值，渲染结果会明确列出二者的合并效果。
 
 绝不包含密码、口令、私钥内容或私钥路径。
+
+被用户标记「对模型隐藏」的主机不会出现在 `hosts` 里，`count` 也只统计可见主机；这不是故障，可见性由 Web「SSH 服务器」页面控制（见 5.14、6.8）。
 
 ### 5.2 `ssh_host_add`
 
@@ -358,17 +361,20 @@ config:
 | `fingerprintPolicy` | 否 | `strict`（默认）或 `accept-new` |
 | `readOnly` | 否 | 只读服务器 |
 
+**`hiddenFromModel` 不是本工具的参数**：模型新建的主机永远是可见的，可见性只能由用户在 Web 页面设置。
+
 ### 5.3 `ssh_host_update`
 
 `server` + 可改字段：`alias`、`defaultCwd`、`tags`、`note`、`services`、`authType`；安全方向允许 `readOnly: true`、`fingerprintPolicy: "strict"`。
 
-以下字段在创建后**锁定**，工具会以 `HOST_IDENTITY_LOCKED` / `PATH_POLICY_LOCKED` / `EDIT_POLICY_LOCKED` / `READ_ONLY_LOCKED` / `FINGERPRINT_POLICY_LOCKED` / `KEY_PATH_LOCKED` 拒绝：
+以下字段在创建后**锁定**，工具会以 `HOST_IDENTITY_LOCKED` / `PATH_POLICY_LOCKED` / `EDIT_POLICY_LOCKED` / `READ_ONLY_LOCKED` / `FINGERPRINT_POLICY_LOCKED` / `KEY_PATH_LOCKED` / `VISIBILITY_LOCKED` 拒绝：
 
 - `host`、`port`、`username`：防止把已保存的密码指向另一台服务器。
 - `allowedPaths`：防止模型自行扩大可读路径。
 - `editablePaths`：防止模型自行扩大可编辑目录。
 - `privateKeyPath`：防止把认证指向其他本机密钥。
 - 关闭 `readOnly`、把指纹策略放宽为 `accept-new`。
+- `hiddenFromModel`：可见性只归用户管，模型既不能把自己看不到的主机藏起来，也不能解锁（见 6.8）。
 
 `services` 可以随时替换（用于修正服务目录说明）；需要修改锁定字段时，由用户编辑 `hosts.json`（重启生效），或删除主机后重新添加（删除会同时清除凭据）。`defaultCwd`/`note` 传空字符串表示清除。
 
@@ -378,7 +384,7 @@ config:
 
 ### 5.5 `ssh_services`
 
-可选 `server`（主机 id/alias）；省略则列出所有主机。返回：
+可选 `server`（主机 id/alias）；省略则列出所有**对模型可见**的主机。返回：
 
 ```json
 {
@@ -532,15 +538,17 @@ curl "http://127.0.0.1:54030/ssh-hosts-api/history?server=web-1&failed=1&q=syste
 手动管理服务器的页面，适合不想让 Agent 代劳、或需要直接改主机身份/路径策略的场景。
 
 - 入口：左侧栏「全局面板」里的 `SSH 服务器`（与「自动化任务」并列），点击后在主区域打开页面。
-- 列表：每台服务器显示 `user@host:port`、认证方式、凭据状态、只读/指纹策略、可读/可编辑目录、标签、备注、服务目录；可以直接「测试连接」或删除。
+- 列表：每台服务器显示 `user@host:port`、认证方式、凭据状态、只读/指纹策略、可读/可编辑目录、标签、备注、服务目录；可以直接「测试连接」或删除。被隐藏的服务器卡片上会多一行「模型看不到这台服务器」，标题下的计数写成「18 台服务器（2 台对模型隐藏）」。
+- **对模型可见性直接在列表里切换**：每张卡片有一个常驻的「对模型隐藏」复选框——勾选即隐藏，取消勾选即恢复，一次点击生效（同一个 PATCH 接口），不需要进编辑页。开关状态以服务端回执为准：若响应没有确认新状态，会提示「保存失败」并保持原样，不会出现“界面显示已隐藏、实际没存”的情况。
 - 添加/编辑表单：
   - 基础：别名、主机/IP、SSH 端口、登录用户。
   - 认证：密码或私钥；可以直接输入密码、私钥口令（只写入本机加密凭据，响应里只返回 `credentialStatus`），也可以留空稍后再录入。编辑时凭据字段留空表示保持不变。
   - 访问策略：默认目录、可读路径、可编辑路径、只读、`strict`/`accept-new`、固定 SHA256 指纹。
+  - 访问策略末尾还有「对模型隐藏」复选框：勾选后模型侧完全看不到这台服务器（清单/服务不列，按名调用报「未找到主机」），本页仍可编辑、测试、录入凭据。它与列表卡片上的按钮是同一个字段，添加时可以一次性设好。**Web 页面是唯一能改可见性的入口**，`ssh_host_update` 无权修改，详见 6.8。
   - 其他：标签、备注、服务目录（名称/目录/说明/启动命令/日志/端口）。
 - 编辑页允许用户修正 `host/port/username`、`allowedPaths`、`editablePaths`、私钥路径等模型工具锁定的字段；修改连接身份时会自动清掉旧的主机指纹，避免用旧指纹校验新端点。模型侧的 `ssh_host_update` 仍然受原有锁定规则约束。
 - 「提权（sudo）」区块：选择不启用 / NOPASSWD / 密码模式，可填目标用户（默认 root），密码模式可直接填写 sudo 密码（只写入本机加密凭据），已保存时可一键清除；列表页会给启用 sudo 的主机加标记。
-- 删除服务器同时删除该主机的本地凭据；所有写操作都写审计（`host_add`/`host_update`/`host_remove`/`credential`），但不会把密码或口令写进审计。
+- 删除服务器同时删除该主机的本地凭据；所有写操作都写审计（`host_add`/`host_update`/`host_remove`/`credential`），但不会把密码或口令写进审计。切换「对模型隐藏」记在 `host_update` 上，附带 `code: "visibility:hidden"` 或 `"visibility:visible"`。
 - 端点：`/ssh-hosts-ui`，包括：
   - `GET /ssh-hosts-ui/hosts`
   - `POST /ssh-hosts-ui/hosts`
@@ -628,6 +636,17 @@ TOFU + 后续严格比对；不提供“本次忽略”开关。指纹变更必�
 - 需要 TTY 的 sudo 场景（`Defaults requiretty`，多见于很老的 RHEL/CentOS）不支持：插件没有分配 PTY。请改用 NOPASSWD，或在该主机上关闭 `requiretty`。
 - 提权命令会命中 `sudo` 风险规则，因此仍受 6.5 的审批逻辑约束；审计中的 `privileged: true` 表明这次是以提权身份执行的。
 
+### 6.8 对模型隐藏（可见性）
+
+每台服务器有一个用户托管的 `hiddenFromModel` 字段（默认 `false`，老版本写下的 `hosts.json` 不需要迁移），用来让模型侧「完全看不到」某台已经配置好的服务器：
+
+- **只能由用户设置**：Web「SSH 服务器」页面是唯一入口——列表卡片上的「对模型隐藏 / 取消隐藏」按钮，或编辑页「访问策略」里的复选框（也可以手工编辑 `hosts.json`）。`ssh_host_add` 不接受该参数，`ssh_host_update` 会以 `VISIBILITY_LOCKED` 拒绝，`HostStore.update` 内部还有一道防御——模型既不能隐藏主机，也不能给自己解锁。
+- **完全等同不存在**：`ssh_host_list`/`ssh_services` 不列它，`count` 不含它；任何 `ssh_*` 工具按别名或稳定 id 点名它，返回的错误与拼错一个不存在的名字逐字同形（`HOST_NOT_FOUND`，提示里的「现有主机」只列可见别名）。撞上隐藏主机的别名时也不会报「别名已存在」（返回 `INVALID_ALIAS`），避免模型用别名做存在性探测。
+- **不弹授权**：会话授权解析只走可见清单，隐藏主机不会产生审批弹窗——否则弹窗本身就会把别名、地址、登录用户泄露给模型。
+- **可审计**：被拦下的调用会写一条 `action: "blocked"`、`code: "HIDDEN_FROM_MODEL"` 的审计记录（含主机 id、别名、登录用户）；命令历史面板显示为「拦截」，可按「只看失败」或动作筛选。
+- **人类面不受影响**：本机 Web 页面照常显示（卡片上有「对模型隐藏」开关与状态提示）、编辑、测试连通性、录入/清除凭据、删除。
+- **边界**：这是工具面控制，不是机密隔离。`hosts.json` 与 `audit.log` 仍在本机数据目录保存别名、地址和登录用户；只要模型还能用普通文件工具读该目录，它就能看到被隐藏的服务器。要真正做到模型接触不到，需要把 `dataDir` 移到模型不可读的位置之外。
+
 ---
 
 ## 7. 错误码
@@ -657,6 +676,8 @@ TOFU + 后续严格比对；不提供“本次忽略”开关。指纹变更必�
 | `FILE_TOO_LARGE` | 超过传输/读写上限 | 调整 `maxTransferBytes` |
 | `BINARY_FILE` | 读到二进制 | 改用 `ssh_download` |
 | `READ_ONLY` | 只读服务器 | 关闭 `readOnly` |
+| `VISIBILITY_LOCKED` | 试图用模型工具修改「对模型隐藏」 | 由用户在 Web「SSH 服务器」页面勾选/取消（见 6.8） |
+| `INVALID_ALIAS` | 别名格式不合法，或撞上「对模型隐藏」主机的别名 | 换一个别名 |
 | `APPROVAL_DENIED` | 高风险命令未获批 | 询问用户或改策略 |
 | `APPROVAL_UNAVAILABLE` | 审批服务/Agent 不可用 | 启用审批组件 |
 | `APPROVAL_POLICY_DENIED` | 会话不弹审批（`never`），且不是完全权限或 `trustFullAccess=false` | 切换到「完全权限」，或改 `highRiskPolicy`/`trustFullAccess` |
@@ -682,6 +703,7 @@ TOFU + 后续严格比对；不提供“本次忽略”开关。指纹变更必�
 - 命令超时/取消会销毁 channel，但**不保证**远端派生进程已退出（shell 可能继续运行子进程）。
 - 不支持批量并行命令编排；需要时由 Agent 多次调用。
 - `readOnly: true` 会拒绝所有 `ssh_exec`（因为无法可靠判断命令是否只读）；只保留读文件/下载。
+- 「对模型隐藏」只影响 `ssh_*` 工具面：`hosts.json` 与 `audit.log` 仍保存被隐藏主机的别名、地址和登录用户，模型若有普通文件读取能力仍可读到（见 6.8）。
 - 高风险识别是正则启发式，混淆命令可能绕过；审批不是沙箱。
 - `strictCommandPaths` 默认关闭，因为 shell 命令经常引用 `/var/log`、`/etc` 等系统路径；文件工具始终严格。
 - `editablePaths` 由插件强制；`guardCommandEdits` 只是对常见写命令的启发式拦截，不能阻止脚本、变量拼接等刻意绕过。需要硬保证时，给远端 SSH 用户只授予目标目录的写权限。

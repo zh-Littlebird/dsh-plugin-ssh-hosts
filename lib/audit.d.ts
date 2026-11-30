@@ -1,5 +1,7 @@
 /** Append-only JSONL audit trail with no credential material. */
-export type AuditAction = 'exec' | 'read' | 'write' | 'upload' | 'download' | 'test' | 'host_add' | 'host_update' | 'host_remove' | 'credential';
+export type AuditAction = 'exec' | 'read' | 'write' | 'upload' | 'download' | 'test' | 'host_add' | 'host_update' | 'host_remove' | 'credential'
+/** A tool call refused before it could run; `code` says why. */
+ | 'blocked';
 export interface AuditEntry {
     action: AuditAction;
     server: string;

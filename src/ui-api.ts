@@ -17,8 +17,8 @@ import type { AuditLog } from './audit.js'
 import type { SshHostsConfig } from './config.js'
 import { configuredTempDir } from './config.js'
 import { pathExists } from './fs-util.js'
-import type { AddHostInput, CredentialStatus, HostStore, ManagedUpdateInput, SudoInput } from './hosts.js'
-import { toHostView, validateServices } from './hosts.js'
+import type { AddHostInput, CredentialStatus, HostStore, ManagedHostView, ManagedUpdateInput, SudoInput } from './hosts.js'
+import { toManagedHostView, validateServices } from './hosts.js'
 import type { DebugLogger } from './redact.js'
 import type { SecretStore } from './secrets.js'
 import { envNameFor } from './secrets.js'
@@ -91,10 +91,16 @@ function meta(options: HostsUiOptions): Record<string, unknown> {
   }
 }
 
-async function viewOf(host: HostRecord, options: HostsUiOptions): Promise<{ host: ReturnType<typeof toHostView>; credentialStatus: CredentialStatus }> {
+async function viewOf(
+  host: HostRecord,
+  options: HostsUiOptions,
+): Promise<{ host: ManagedHostView; credentialStatus: CredentialStatus }> {
   const credentialStatus = await credentialStatusOf(host, options)
   const sudo = await sudoPasswordStatus(options, host)
-  return { host: toHostView(host, credentialStatus, sudo === 'available', configuredTempDir(options.config)), credentialStatus }
+  return {
+    host: toManagedHostView(host, credentialStatus, sudo === 'available', configuredTempDir(options.config)),
+    credentialStatus,
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +290,8 @@ function parseCreate(body: JsonObject): CreateRequest {
   if (fingerprintPolicy !== undefined) input.fingerprintPolicy = fingerprintPolicy
   const readOnly = optionalBool(body, 'readOnly')
   if (readOnly !== undefined) input.readOnly = readOnly
+  const hiddenFromModel = optionalBool(body, 'hiddenFromModel')
+  if (hiddenFromModel !== undefined) input.hiddenFromModel = hiddenFromModel
 
   const password = optionalSecret(body, 'password')
   const passphrase = optionalSecret(body, 'passphrase')
@@ -347,6 +355,10 @@ function parseUpdate(body: JsonObject): UpdateRequest {
   if (has(body, 'readOnly')) {
     const readOnly = optionalBool(body, 'readOnly')
     if (readOnly !== undefined) patch.readOnly = readOnly
+  }
+  if (has(body, 'hiddenFromModel')) {
+    const hiddenFromModel = optionalBool(body, 'hiddenFromModel')
+    if (hiddenFromModel !== undefined) patch.hiddenFromModel = hiddenFromModel
   }
   if (has(body, 'hostKeyFingerprint')) {
     patch.hostKeyFingerprint = optionalNullableString(body, 'hostKeyFingerprint') ?? null
@@ -447,7 +459,14 @@ async function createHost(req: IncomingMessage, res: ServerResponse, options: Ho
   }
 
   const view = await viewOf(record, options)
-  await options.audit.append({ action: 'host_add', server: record.alias, hostId: record.id, user: record.username, ok: true })
+  await options.audit.append({
+    action: 'host_add',
+    server: record.alias,
+    hostId: record.id,
+    user: record.username,
+    ok: true,
+    ...(record.hiddenFromModel ? { code: 'visibility:hidden' } : {}),
+  })
   options.debug(`ui added host ${record.alias} (${record.id}) credentials=${view.credentialStatus}`)
   sendJson(res, 201, {
     host: view.host,
@@ -464,6 +483,9 @@ async function updateHost(req: IncomingMessage, res: ServerResponse, id: string,
   assertSecretsWritable(request.password, request.passphrase, options.config)
   assertSecretsWritable(request.sudoPassword, undefined, options.config)
 
+  // Read the previous visibility so the audit records only real changes: the
+  // page submits the checkbox on every save.
+  const previous = await options.store.find(id)
   const record = await options.store.updateManaged(id, request.patch)
   if (request.password !== undefined) {
     if (record.auth.type !== 'password') {
@@ -488,7 +510,16 @@ async function updateHost(req: IncomingMessage, res: ServerResponse, id: string,
   }
 
   const view = await viewOf(record, options)
-  await options.audit.append({ action: 'host_update', server: record.alias, hostId: record.id, user: record.username, ok: true })
+  await options.audit.append({
+    action: 'host_update',
+    server: record.alias,
+    hostId: record.id,
+    user: record.username,
+    ok: true,
+    ...(request.patch.hiddenFromModel === undefined || previous.hiddenFromModel === record.hiddenFromModel
+      ? {}
+      : { code: record.hiddenFromModel ? 'visibility:hidden' : 'visibility:visible' }),
+  })
   options.debug(`ui updated host ${record.alias} (${record.id})`)
   sendJson(res, 200, {
     host: view.host,

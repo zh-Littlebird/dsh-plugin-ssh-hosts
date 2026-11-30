@@ -90,6 +90,13 @@ export interface HostRecord {
   /** Remote paths that are always refused. */
   deniedPaths: string[]
   readOnly: boolean
+  /**
+   * When true the model-facing tool surface must behave as if this host did not
+   * exist: it is absent from listings and every `ssh_*` call that names it fails
+   * exactly like a typo. User-managed only — no tool may read or change it, and
+   * the model-facing view never carries it.
+   */
+  hiddenFromModel: boolean
   tags: string[]
   note?: string
   createdAt: string

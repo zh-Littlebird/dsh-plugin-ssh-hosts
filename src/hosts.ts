@@ -46,6 +46,8 @@ export interface AddHostInput {
   note?: string
   fingerprintPolicy?: FingerprintPolicy
   readOnly?: boolean
+  /** User-managed: hide the host from the model-facing tool surface. */
+  hiddenFromModel?: boolean
 }
 
 export interface UpdateHostInput {
@@ -77,6 +79,12 @@ export interface UpdateHostInput {
 export interface ManagedUpdateInput extends UpdateHostInput {
   /** `null` clears the stored TOFU fingerprint; a value pins it. */
   hostKeyFingerprint?: string | null
+  /**
+   * The only path that may change visibility. `UpdateHostInput` deliberately
+   * omits it, and {@link HostStore.update} rejects it even when forced through a
+   * cast, so a model can never hide a host from itself or reveal a hidden one.
+   */
+  hiddenFromModel?: boolean
 }
 
 export type CredentialStatus = 'available' | 'missing' | 'unavailable'
@@ -274,6 +282,9 @@ export function normalizeHost(value: unknown, index: number): HostRecord {
     ...(sudo === undefined ? {} : { sudo }),
     deniedPaths: stringArray(value.deniedPaths, DEFAULT_DENIED_PATHS, 'deniedPaths', index),
     readOnly: value.readOnly === true,
+    // Later versions only: an inventory written before this flag existed means
+    // "visible", so no migration step is needed.
+    hiddenFromModel: value.hiddenFromModel === true,
     tags: stringArray(value.tags, [], 'tags', index),
     ...(optionalString(value.note) === undefined ? {} : { note: optionalString(value.note) as string }),
     createdAt: optionalString(value.createdAt) ?? now,
@@ -370,6 +381,29 @@ export function toHostView(
     note: host.note ?? null,
     createdAt: host.createdAt,
     updatedAt: host.updatedAt,
+  }
+}
+
+/**
+ * Redacted view for the local management page.
+ *
+ * It is {@link HostView} plus the user-only visibility flag. The model-facing
+ * view deliberately omits the flag: a visible host never needs it, and a hidden
+ * host must not appear there at all.
+ */
+export interface ManagedHostView extends HostView {
+  hiddenFromModel: boolean
+}
+
+export function toManagedHostView(
+  host: HostRecord,
+  credentialStatus: CredentialStatus,
+  sudoPasswordConfigured = false,
+  tempDir: string | null = null,
+): ManagedHostView {
+  return {
+    ...toHostView(host, credentialStatus, sudoPasswordConfigured, tempDir),
+    hiddenFromModel: host.hiddenFromModel === true,
   }
 }
 
@@ -480,6 +514,7 @@ export class HostStore {
         ...(sudo === undefined ? {} : { sudo }),
         deniedPaths: [...DEFAULT_DENIED_PATHS],
         readOnly: input.readOnly === true,
+        hiddenFromModel: input.hiddenFromModel === true,
         tags: input.tags ?? [],
         ...(input.note === undefined ? {} : { note: input.note }),
         createdAt: now,
@@ -519,6 +554,15 @@ export class HostStore {
       }
       if (patch.readOnly === false && current.readOnly) {
         throw new SshHostsError('READ_ONLY_LOCKED', '只读服务器不能由工具关闭只读', '请由用户编辑 hosts.json')
+      }
+      // Visibility is user-managed in both directions: the model tool must not
+      // be able to hide a host from itself, nor to bring a hidden host back.
+      if ((patch as ManagedUpdateInput).hiddenFromModel !== undefined) {
+        throw new SshHostsError(
+          'VISIBILITY_LOCKED',
+          '对模型可见性不能由工具修改',
+          '请由用户在 Web「SSH 服务器」页面勾选或取消「对模型隐藏」',
+        )
       }
       if (patch.sudo !== undefined) {
         // Root access is user-managed: a model must never be able to enable or
@@ -671,6 +715,8 @@ export class HostStore {
         next.fingerprintPolicy = patch.fingerprintPolicy
       }
       if (patch.readOnly !== undefined) next.readOnly = patch.readOnly
+
+      if (patch.hiddenFromModel !== undefined) next.hiddenFromModel = patch.hiddenFromModel === true
 
       if (patch.sudo !== undefined) {
         const sudo = normalizeSudoInput(patch.sudo, next.id)

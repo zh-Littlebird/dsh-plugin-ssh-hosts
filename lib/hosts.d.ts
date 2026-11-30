@@ -28,6 +28,8 @@ export interface AddHostInput {
     note?: string;
     fingerprintPolicy?: FingerprintPolicy;
     readOnly?: boolean;
+    /** User-managed: hide the host from the model-facing tool surface. */
+    hiddenFromModel?: boolean;
 }
 export interface UpdateHostInput {
     alias?: string;
@@ -57,6 +59,12 @@ export interface UpdateHostInput {
 export interface ManagedUpdateInput extends UpdateHostInput {
     /** `null` clears the stored TOFU fingerprint; a value pins it. */
     hostKeyFingerprint?: string | null;
+    /**
+     * The only path that may change visibility. `UpdateHostInput` deliberately
+     * omits it, and {@link HostStore.update} rejects it even when forced through a
+     * cast, so a model can never hide a host from itself or reveal a hidden one.
+     */
+    hiddenFromModel?: boolean;
 }
 export type CredentialStatus = 'available' | 'missing' | 'unavailable';
 /** Validate the service directory notes attached to one host. */
@@ -73,6 +81,17 @@ export declare function normalizeSudoInput(input: SudoInput | undefined, hostId:
 export declare function normalizeHost(value: unknown, index: number): HostRecord;
 /** Derive the redacted model-facing view; never includes key paths or secrets. */
 export declare function toHostView(host: HostRecord, credentialStatus: CredentialStatus, sudoPasswordConfigured?: boolean, tempDir?: string | null): HostView;
+/**
+ * Redacted view for the local management page.
+ *
+ * It is {@link HostView} plus the user-only visibility flag. The model-facing
+ * view deliberately omits the flag: a visible host never needs it, and a hidden
+ * host must not appear there at all.
+ */
+export interface ManagedHostView extends HostView {
+    hiddenFromModel: boolean;
+}
+export declare function toManagedHostView(host: HostRecord, credentialStatus: CredentialStatus, sudoPasswordConfigured?: boolean, tempDir?: string | null): ManagedHostView;
 /** The persisted host inventory. All mutations are serialized. */
 export declare class HostStore {
     private readonly dataDir;

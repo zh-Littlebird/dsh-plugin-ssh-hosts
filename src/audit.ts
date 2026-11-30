@@ -16,6 +16,8 @@ export type AuditAction =
   | 'host_update'
   | 'host_remove'
   | 'credential'
+  /** A tool call refused before it could run; `code` says why. */
+  | 'blocked'
 
 export interface AuditEntry {
   action: AuditAction

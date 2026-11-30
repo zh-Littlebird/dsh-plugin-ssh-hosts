@@ -33,6 +33,7 @@ function hostRecord(overrides: Partial<HostRecord> = {}): HostRecord {
     services: [],
     deniedPaths: ['~/.ssh'],
     readOnly: false,
+    hiddenFromModel: false,
     tags: [],
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),

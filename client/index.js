@@ -58,6 +58,7 @@ window.__ModuleLoader__.load({
           upload: '上传',
           download: '下载',
           test: '测试连接',
+          blocked: '拦截',
         },
       },
       en: {
@@ -90,6 +91,7 @@ window.__ModuleLoader__.load({
           upload: 'upload',
           download: 'download',
           test: 'test',
+          blocked: 'blocked',
         },
       },
     }
@@ -191,6 +193,14 @@ window.__ModuleLoader__.load({
         clearFingerprintConfirm: '确定清除 {alias} 已记录的主机指纹？下次连接会重新按策略校验。',
         fingerprintCleared: '已清除主机指纹',
         readOnlyOn: '只读',
+        modelHidden: '对模型隐藏（模型看不到、也调用不了）',
+        modelHiddenHint:
+          '勾选后模型看不到这台服务器：ssh_host_list / ssh_services 不列它，任何 ssh_* 工具点名它都会报“未找到主机”。本页面仍可编辑、测试、录入凭据。这是工具面控制，hosts.json 里仍保存别名和地址。',
+        modelVisibility: '对模型隐藏',
+        modelHiddenState: '模型看不到这台服务器',
+        modelHiddenNotice: '已对模型隐藏 {alias}：模型侧不再可见，也无法调用',
+        modelShownNotice: '已取消隐藏 {alias}：模型可以再次看到它',
+        modelHiddenCount: '（{count} 台对模型隐藏）',
         readWrite: '可写',
         readPaths: '可读',
         editPaths: '可编辑',
@@ -313,6 +323,14 @@ window.__ModuleLoader__.load({
         clearFingerprintConfirm: 'Clear the stored host fingerprint for {alias}? The next connection is checked again by policy.',
         fingerprintCleared: 'Host fingerprint cleared',
         readOnlyOn: 'read-only',
+        modelHidden: 'Hide from the model (it cannot see or use this server)',
+        modelHiddenHint:
+          'When checked, the model cannot see this server: ssh_host_list / ssh_services skip it and any ssh_* call that names it reports “host not found”. This page can still edit, test, and provision it. This is a tool-surface control: hosts.json still stores the alias and address.',
+        modelVisibility: 'Hide from the model',
+        modelHiddenState: 'The model cannot see this server',
+        modelHiddenNotice: 'Hidden {alias} from the model: it can no longer see or use this server',
+        modelShownNotice: '{alias} is visible to the model again',
+        modelHiddenCount: ' ({count} hidden from the model)',
         readWrite: 'writable',
         readPaths: 'Read',
         editPaths: 'Edit',
@@ -433,6 +451,9 @@ window.__ModuleLoader__.load({
       '.sshs-hint { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }',
       '.sshs-hint-bad { color: var(--dsw-alias-state-error-primary); }',
       '.sshs-check { display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer; }',
+      '.sshs-check-compact { font-size: 12px; gap: 6px; padding: 2px 7px; border-radius: 7px; }',
+      '.sshs-check-compact:hover { background: var(--dsw-alias-bg-layer-2); }',
+      '.sshs-hint-warn { color: var(--dsw-alias-state-warn-primary); }',
       '.sshs-row-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }',
       '.sshs-services { display: flex; flex-direction: column; gap: 8px; }',
       '.sshs-service { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px;',
@@ -441,7 +462,7 @@ window.__ModuleLoader__.load({
       '.sshs-security { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }',
     ].join('\n')
 
-    const HISTORY_ACTIONS = ['exec', 'read', 'write', 'upload', 'download', 'test']
+    const HISTORY_ACTIONS = ['exec', 'read', 'write', 'upload', 'download', 'test', 'blocked']
 
     function detectLang(ctx) {
       try {
@@ -1238,6 +1259,7 @@ window.__ModuleLoader__.load({
           fingerprintPolicy: 'accept-new',
           hostKeyFingerprint: '',
           readOnly: false,
+          hiddenFromModel: false,
           tags: '',
           note: '',
           services: [],
@@ -1268,6 +1290,7 @@ window.__ModuleLoader__.load({
           fingerprintPolicy: host.fingerprintPolicy === 'strict' ? 'strict' : 'accept-new',
           hostKeyFingerprint: '',
           readOnly: host.readOnly === true,
+          hiddenFromModel: host.hiddenFromModel === true,
           tags: (host.tags || []).join(', '),
           note: host.note || '',
           services: (host.services || []).map((service) => ({
@@ -1295,6 +1318,7 @@ window.__ModuleLoader__.load({
           defaultCwd: form.defaultCwd.trim(),
           fingerprintPolicy: form.fingerprintPolicy,
           readOnly: form.readOnly === true,
+          hiddenFromModel: form.hiddenFromModel === true,
           tags: splitTags(form.tags),
           note: form.note.trim(),
           services: (form.services || [])
@@ -1467,6 +1491,48 @@ window.__ModuleLoader__.load({
           try {
             await serverRequest('DELETE', '/hosts/' + encodeURIComponent(host.id))
             showNotice('ok', serverCopy.deleted + ' ' + host.alias, null)
+            await load(true)
+          } catch (failure) {
+            showNotice('error', failure.message, failure.hint)
+          } finally {
+            setBusy('')
+          }
+        }
+
+        /** Patch one card in place so the switch flips without waiting for a reload. */
+        const setHostVisibility = (id, value) => {
+          setHosts((previous) =>
+            previous.map((entry) =>
+              entry.id === id ? Object.assign({}, entry, { hiddenFromModel: value === true }) : entry,
+            ),
+          )
+        }
+
+        /**
+         * Toggle “对模型隐藏” from the list card.
+         *
+         * The new state comes from the server's response, not from the click: if
+         * the response does not confirm it, the switch is left as it was instead
+         * of showing a state the backend never stored.
+         */
+        const toggleHidden = async (host, next) => {
+          const wanted = next === true
+          setBusy('hidden:' + host.id)
+          try {
+            const result = await serverRequest('PATCH', '/hosts/' + encodeURIComponent(host.id), {
+              hiddenFromModel: wanted,
+            })
+            const updated = (result && result.host) || {}
+            if (updated.hiddenFromModel !== wanted) {
+              showNotice('error', serverCopy.saveFailed, null)
+            } else {
+              showNotice(
+                wanted ? 'warn' : 'ok',
+                (wanted ? serverCopy.modelHiddenNotice : serverCopy.modelShownNotice).replace('{alias}', host.alias),
+                null,
+              )
+              setHostVisibility(host.id, wanted)
+            }
             await load(true)
           } catch (failure) {
             showNotice('error', failure.message, failure.hint)
@@ -1702,6 +1768,19 @@ window.__ModuleLoader__.load({
                   testing === host.id ? serverCopy.testing : serverCopy.test,
                 ),
                 h(
+                  'label',
+                  { className: 'sshs-check sshs-check-compact', title: serverCopy.modelHiddenHint },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: host.hiddenFromModel === true,
+                    disabled: busy === 'hidden:' + host.id,
+                    onChange: (event) => {
+                      void toggleHidden(host, event.target.checked)
+                    },
+                  }),
+                  serverCopy.modelVisibility,
+                ),
+                h(
                   'button',
                   {
                     type: 'button',
@@ -1733,6 +1812,9 @@ window.__ModuleLoader__.load({
                   )
                 : null,
             ),
+            host.hiddenFromModel === true
+              ? h('div', { className: 'sshs-hint sshs-hint-warn' }, serverCopy.modelHiddenState)
+              : null,
             (host.tags || []).length > 0
               ? h(
                   'div',
@@ -1923,6 +2005,17 @@ window.__ModuleLoader__.load({
                 serverCopy.readOnly,
               ),
               h('div', { className: 'sshs-hint' }, serverCopy.readOnlyHint),
+              h(
+                'label',
+                { className: 'sshs-check' },
+                h('input', {
+                  type: 'checkbox',
+                  checked: form.hiddenFromModel === true,
+                  onChange: (event) => updateForm({ hiddenFromModel: event.target.checked }),
+                }),
+                serverCopy.modelHidden,
+              ),
+              h('div', { className: 'sshs-hint' }, serverCopy.modelHiddenHint),
               isEdit && form.hasFingerprint
                 ? h(
                     'div',
@@ -2218,6 +2311,8 @@ window.__ModuleLoader__.load({
           )
         }
 
+        const hiddenCount = hosts.filter((host) => host.hiddenFromModel === true).length
+
         const head = h(
           'div',
           { className: 'sshs-head' },
@@ -2229,7 +2324,11 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { className: 'sshs-hint' },
-              hosts.length + ' ' + serverCopy.count + (error === null ? '' : ' · ' + serverCopy.error),
+              hosts.length +
+                ' ' +
+                serverCopy.count +
+                (hiddenCount > 0 ? serverCopy.modelHiddenCount.replace('{count}', String(hiddenCount)) : '') +
+                (error === null ? '' : ' · ' + serverCopy.error),
             ),
           ),
           h(

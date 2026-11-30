@@ -3,7 +3,7 @@
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { AuditLog } from './audit.js'
 import type { SshHostsConfig } from './config.js'
-import type { HostStore } from './hosts.js'
+import type { ModelHostStore } from './model-store.js'
 import type { DebugLogger } from './redact.js'
 import type { SecretStore } from './secrets.js'
 import type { SshManager } from './ssh.js'
@@ -55,7 +55,12 @@ export type TrustResolver = (exec: ToolRunContext) => SessionTrust
 export interface ToolDeps {
   config: SshHostsConfig
   dataDir: string
-  store: HostStore
+  /**
+   * Model-facing inventory. Hosts the user marked `hiddenFromModel` are absent
+   * from `list` and unreachable through every other method, so no tool has to
+   * remember the rule. The Web routes use the real store instead.
+   */
+  store: ModelHostStore
   secrets: SecretStore
   manager: SshManager
   audit: AuditLog

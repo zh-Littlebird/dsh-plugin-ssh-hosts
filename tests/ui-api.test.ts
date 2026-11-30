@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { AuditLog } from '../src/audit.js'
@@ -341,3 +343,50 @@ test('management API refuses secrets when the credential backend is env', async 
   assert.equal((response.json?.error as Record<string, unknown>).code, 'SECRET_ENV_READONLY')
   assert.equal((await store.list()).length, 0)
 })
+
+test('management API sets and clears the model-visibility switch', async () => {
+  const dir = await tempDir()
+  const { handler, store } = harness(dir)
+
+  const created = await call(
+    handler,
+    fakeRequest('POST', '/ssh-hosts-ui/hosts', {
+      alias: 'ledger',
+      host: '10.0.0.50',
+      username: 'deploy',
+      authType: 'password',
+      hiddenFromModel: true,
+    }),
+  )
+  assert.equal(created.status, 201)
+  const createdHost = created.json?.host as Record<string, unknown>
+  assert.equal(createdHost.hiddenFromModel, true)
+  const id = createdHost.id as string
+  assert.equal((await store.find('ledger')).hiddenFromModel, true)
+
+  // The page must keep showing a hidden host: that is the only place a human can
+  // edit it, test it, or bring it back.
+  const listed = await call(handler, fakeRequest('GET', '/ssh-hosts-ui/hosts'))
+  const listedHosts = listed.json?.hosts as Record<string, unknown>[]
+  assert.equal(listedHosts.length, 1)
+  assert.equal(listedHosts[0]?.hiddenFromModel, true)
+
+  const shown = await call(handler, fakeRequest('PATCH', `/ssh-hosts-ui/hosts/${id}`, { hiddenFromModel: false }))
+  assert.equal(shown.status, 200)
+  assert.equal((shown.json?.host as Record<string, unknown>).hiddenFromModel, false)
+  assert.equal((await store.find('ledger')).hiddenFromModel, false)
+
+  const hiddenAgain = await call(handler, fakeRequest('PATCH', `/ssh-hosts-ui/hosts/${id}`, { hiddenFromModel: true }))
+  assert.equal((hiddenAgain.json?.host as Record<string, unknown>).hiddenFromModel, true)
+  assert.equal((await store.find('ledger')).hiddenFromModel, true)
+
+  // The page submits the checkbox on every save, so the audit must record only
+  // real toggles: one on create plus the two above, not one per edit.
+  await call(handler, fakeRequest('PATCH', `/ssh-hosts-ui/hosts/${id}`, { note: 'just a note' }))
+  const audit = await readFile(join(dir, 'audit.log'), 'utf8')
+  const visibilityEvents = audit.split('\n').filter((line) => line.includes('"code":"visibility:'))
+  assert.equal(visibilityEvents.length, 3, 'create + two toggles; a note-only edit adds nothing')
+  assert.match(visibilityEvents[1] ?? '', /visibility:visible/)
+  assert.match(visibilityEvents[2] ?? '', /visibility:hidden/)
+})
+

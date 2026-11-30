@@ -31,6 +31,7 @@ function makeHost(overrides: Partial<HostRecord> = {}): HostRecord {
     services: [],
     deniedPaths: ['~/.ssh'],
     readOnly: false,
+    hiddenFromModel: false,
     tags: [],
     createdAt: now,
     updatedAt: now,
