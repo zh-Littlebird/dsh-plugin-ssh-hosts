@@ -20,6 +20,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ApprovalPolicy, SandboxMode, SessionTrust, TrustResolver } from './deps.js'
 
 interface ApprovalPolicyReader {
+  overrideOf?(session: unknown): unknown
   effectivePolicy?(session: unknown): unknown
 }
 
@@ -41,14 +42,32 @@ const UNKNOWN_TRUST: SessionTrust = {
 
 function readApprovalPolicy(service: unknown, session: unknown): ApprovalPolicy {
   if (typeof service !== 'object' || service === null) return 'unknown'
-  const method = (service as ApprovalPolicyReader).effectivePolicy
-  if (typeof method !== 'function' || session === undefined) return 'unknown'
-  try {
-    const value = method.call(service, session)
-    return value === 'never' || value === 'ask' ? value : 'unknown'
-  } catch {
-    return 'unknown'
+  if (session === undefined) return 'unknown'
+  const reader = service as ApprovalPolicyReader
+  type PolicyRead =
+    | { kind: 'ok'; value: ApprovalPolicy }
+    | { kind: 'missing' }
+    | { kind: 'bad' }
+  const read = (method: ((session: unknown) => unknown) | undefined): PolicyRead => {
+    if (typeof method !== 'function') return { kind: 'missing' }
+    try {
+      const value = method.call(reader, session)
+      if (value === 'never' || value === 'ask') return { kind: 'ok', value }
+      return value === undefined ? { kind: 'missing' } : { kind: 'bad' }
+    } catch {
+      return { kind: 'bad' }
+    }
   }
+  // `overrideOf` is the public query on the current approval service; the
+  // older `effectivePolicy` method is kept only as a fallback for reading the
+  // deployment default when the session has no override.
+  const override = read(reader.overrideOf)
+  if (override.kind === 'ok') return override.value
+  if (override.kind === 'bad') return 'unknown'
+  const effective = read(reader.effectivePolicy)
+  if (effective.kind === 'ok') return effective.value
+  // No override and no readable deployment default: fail closed as unknown.
+  return 'unknown'
 }
 
 function readSandboxMode(service: unknown, session: unknown): SandboxMode {

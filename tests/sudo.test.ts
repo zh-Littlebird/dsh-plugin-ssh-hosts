@@ -145,6 +145,42 @@ test('a throwing or malformed policy service falls back to unknown', () => {
   assert.equal(lazy(execFor()).approvalPolicy, 'ask')
 })
 
+test('approval overrideOf is read before the legacy effectivePolicy method', () => {
+  const trust = resolveSessionTrust(
+    {
+      approval: { overrideOf: () => 'never', effectivePolicy: () => 'ask' },
+      sandbox: { resolve: () => ({ mode: 'danger-full-access' }) },
+    },
+    execFor(),
+  )
+  assert.equal(trust.approvalPolicy, 'never')
+  assert.equal(trust.fullAccess, true)
+})
+
+test('approval overrideOf works without the private effectivePolicy method', () => {
+  const trust = resolveSessionTrust(
+    {
+      approval: { overrideOf: () => 'never' },
+      sandbox: { resolve: () => ({ mode: 'danger-full-access' }) },
+    },
+    execFor(),
+  )
+  assert.equal(trust.approvalPolicy, 'never')
+  assert.equal(trust.fullAccess, true)
+})
+
+test('approval overrideOf returning undefined falls back to effectivePolicy', () => {
+  const trust = resolveSessionTrust(
+    {
+      approval: { overrideOf: () => undefined, effectivePolicy: () => 'never' },
+      sandbox: { resolve: () => ({ mode: 'danger-full-access' }) },
+    },
+    execFor(),
+  )
+  assert.equal(trust.approvalPolicy, 'never')
+  assert.equal(trust.fullAccess, true)
+})
+
 // ---------------------------------------------------------------------------
 // High-risk approval under full access
 // ---------------------------------------------------------------------------

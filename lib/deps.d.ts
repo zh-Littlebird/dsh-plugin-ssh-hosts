@@ -23,9 +23,15 @@ export interface ApprovalRequest {
 export interface ApprovalService {
     request(request: ApprovalRequest): Promise<ApprovalOutcome>;
     /**
-     * Present on the real Harness approval service: the session's effective
-     * policy (`ask` or `never`), folding a `/permission` override over the
-     * deployment default. Optional so tests and older hosts keep working.
+     * Public on the current Harness approval service: the session's logged
+     * policy override, without applying the deployment default. Optional so
+     * tests and older hosts keep working.
+     */
+    overrideOf?(session: unknown): string | undefined;
+    /**
+     * Fallback for reading the session's effective policy (override over the
+     * deployment default), kept for hosts that still expose it. The current
+     * service keeps this method private, so callers must not depend on it.
      */
     effectivePolicy?(session: unknown): string | undefined;
 }
