@@ -1,12 +1,12 @@
 # dsh-plugin-ssh-hosts
 
-一个可独立安装的 DeepSeek Harness（DSH）Host 插件：让 Agent 在多台 Linux 服务器上执行命令、读写文件、上传下载，同时把密码/私钥/口令隔离在模型之外，并对高风险命令要求人工审批。
+一个可独立安装的 DeepSeek Harness（DSH）插件：Host 侧让 Agent 在多台 Linux 服务器上执行命令、读写文件、上传下载，同时把密码/私钥/口令隔离在模型之外，并对高风险命令要求人工审批；Web Client 侧提供命令历史抽屉与「SSH 服务器」管理页。
 
-- 插件类型：Host-only bundle（`dsh.bundle.patch`），不改动 Harness 核心源码。
+- 插件类型：Host bundle（`dsh.bundle.patch`）+ Web Client 半边（`dsh.client`），不改动 Harness 核心源码。
 - 工具注册：`@deepseek-ai/dsh-tools` 的 `defineTool`，注册到 `ctx.tools`。
 - SSH 实现：`ssh2`（纯 JS，无需本机 `ssh.exe`，支持密码、私钥、带口令私钥）。
 - 传输：SFTP（`ssh2` 的 SFTP 子系统）。
-- 已验证环境：DSH `0.3.0-rc.2`、Node `24.x`、Windows 11；插件在独立 profile 中加载，模型经 mock LLM 调用 `ssh_exec`，对本地真实 SSH 服务返回 `exit 0` 与正确 stdout。
+- 兼容目标：DSH `0.4.0-rc.1`（`engines.dsh: ^0.4.0-rc.1`）、Node `^24.22.3 || >=26.13.1`。当前版本 1.3.1 已按 0.4.0-rc.1 安装包核对，并在开发机通过 `typecheck`、`build` 与 `npm test`；自动测试使用 stub/mock，实际 DSH profile 加载与浏览器交互仍需按第 11 节实机验证。
 
 ---
 
@@ -30,7 +30,7 @@
 | 命令写入守卫 | `>`/`tee`/`sed -i`/`cp`/`mv`/`rm`/`touch` 等明显写文件的命令，cwd 与路径参数必须在 `editablePaths` 内 |
 | 审计 | `audit.log` 逐条记录动作、主机、用户、命令/路径、退出码、耗时、截断、审批结果；不含凭据 |
 | 命令历史面板 | Web 侧栏底部的「SSH 命令历史」按钮 + 抽屉面板：按时间倒序列出所有动作，可按服务器/动作/失败/关键字筛选，5 秒自动刷新；服务器按 IP 归并、显示当前别名，改别名不会多出一台服务器 |
-| 服务器管理页面 | Web 侧栏「SSH 服务器」页面：手动添加、编辑、测试、删除服务器，录入/清除密码或私钥口令；写接口只接受本机回环请求 |
+| 服务器管理页面 | Web 侧栏「SSH 服务器」页面：手动添加、编辑、测试、删除服务器，录入/清除密码或私钥口令；写接口仅允许 owner Peer 访问，并要求本机回环请求与同页写入头 |
 | 只读服务器 | `readOnly: true` 时拒绝 `ssh_exec` 和远端写入，只允许读取/下载 |
 | 对模型隐藏（可选） | 每台服务器可单独勾选「对模型隐藏」：模型侧完全等同不存在——清单/服务里不出现，按别名或 id 调用一律 `HOST_NOT_FOUND`。Web 页面仍可见、可编辑、可测试，模型工具无权修改这个开关 |
 
@@ -40,8 +40,8 @@
 
 ### 2.1 前置条件
 
-- DeepSeek Harness `0.3.0-rc.2` 或同系列 `0.3.x`（`engines.dsh: ^0.3.0-rc.2`）。
-- Node.js `>=22.19`（推荐 24）。
+- DeepSeek Harness `0.4.0-rc.1` 或同系列 `0.4.x`（`engines.dsh: ^0.4.0-rc.1`）。
+- Node.js `^24.22.3 || >=26.13.1`（与当前 DSH 的支持范围一致）。
 - 能访问 npm registry（安装 `ssh2` 与 `@deepseek-ai/schemastery`）。
 
 ### 2.2 构建
@@ -53,7 +53,7 @@ npm run build
 npm test
 ```
 
-`npm run build` 输出到 `lib/`；`npm test` 编译测试到 `dist-test/` 并运行 54 个用例（含真实 ssh2 Server 集成测试与会话/服务器授权测试）。
+`npm run build` 输出到 `lib/`；`npm test` 编译测试到 `dist-test/` 并运行 114 个用例（含真实 ssh2 Server 集成测试、会话/服务器授权测试与 Web 路由 owner Peer 鉴权测试）。
 
 ### 2.3 安装到某个 profile
 
@@ -81,7 +81,7 @@ dsh plugin --profile desktop add dsh-plugin-ssh-hosts
 
 也可以在 Web 侧栏的 **Plugins** 页面点击安装，或让 Agent 调用 `plugin_manager` 的 `install_bundle`，`target` 传包名 `dsh-plugin-ssh-hosts` 或本地目录绝对路径。
 
-> 如果 Desktop 正在运行，安装后需要重启 Harness 进程，新的 Host 插件才会加载。Web 页面本身不会显示新的设置页——本插件是 Host-only，入口是 Agent 工具。
+> 如果 Desktop 正在运行，安装或更新后需要重新加载插件或重启 Harness 进程，新的 Host 与 Client 半边才会生效。插件同时在 Web 侧栏提供「SSH 命令历史」入口和「SSH 服务器」管理页面（见第 5.14 节），并向 Agent 提供全部 `ssh_*` 工具。
 >
 > 安装时 pnpm 可能提示这个 link 包的 peerDependencies 未从目标目录解析；这是预期行为：`@deepseek-ai/dsh-tools` 由 Harness 安装提供的运行时解析映射加载，不需要出现在插件目录里。
 >
@@ -201,7 +201,7 @@ dsh plugin --profile desktop remove dsh-plugin-ssh-hosts
 - `editablePaths`：Agent 可**写/上传**的目录；留空时除临时目录 `tempDir` 外不能写文件。建议只填服务目录，例如 `["~/app"]`。
 - `services`：给 Agent 的服务目录说明。之后调用 `ssh_services` 就能看到 `api -> ~/app/api`、`worker -> ~/app/worker`，不需要每次 `ls` 猜目录。
 
-> **也可以完全手动添加**：Web 侧栏的「SSH 服务器」页面提供同样的字段，并且可以直接输入密码/口令写入本机加密凭据，不需要让 Agent 参与。页面请求只允许本机回环地址。详见下文 5.14。
+> **也可以完全手动添加**：Web 侧栏的「SSH 服务器」页面提供同样的字段，并且可以直接输入密码/口令写入本机加密凭据，不需要让 Agent 参与。页面请求要求 DSH owner Peer 且只允许本机回环地址。详见下文 5.14。
 
 ### 4.2 在本机录入密码或口令
 
@@ -234,7 +234,7 @@ node scripts/dsh-ssh.mjs list
 CLI 默认读取 `$DSH_HOME/ssh-hosts`；如果插件用了自定义 `dataDir`：
 
 ```powershell
-node scripts/dsh-ssh.mjs set web-1 --password --data-dir "D:\dsh-ssh-data"
+node scripts/dsh-ssh.mjs set web-1 --password --data-dir "C:\path\to\ssh-hosts-data"
 ```
 
 密码写入 `credentials.json`（AES-256-GCM，主密钥 `master.key`，权限收紧为 0600；Windows 上额外尝试 `icacls` 收紧 ACL）。`hosts.json` 里只有 `secretRef`，没有密码。
@@ -529,7 +529,7 @@ curl "http://127.0.0.1:54030/ssh-hosts-api/history?server=web-1&failed=1&q=syste
 
 响应里除 `entries` 外还有 `servers: [{ id, ip, count, aliases }]`，这是面板的下拉框数据源；`servers` 按 IP/地址归并，同一地址只出现一次，`aliases` 是该地址当前的别名列表。
 
-> 面板需要重启 Harness（或重新加载插件）后才会出现；Host-only 的旧版本没有这个入口。
+> 面板需要重启 Harness（或重新加载插件）后才会出现；早期版本没有这个入口。
 >
 > 端点是否挂上，写在 `<dataDir>/history-route.json`（例如 `%USERPROFILE%\.dsh\ssh-hosts\history-route.json`）：`ok: true` 表示已注册，`mode` 是注册路径（`direct`/`inject`）；`ok: false` 时 `reason` 说明原因（`waiting` = 仍在等 webServer 服务）。
 
@@ -556,7 +556,7 @@ curl "http://127.0.0.1:54030/ssh-hosts-api/history?server=web-1&failed=1&q=syste
   - `PUT|DELETE /ssh-hosts-ui/hosts/:id/credential`
   - `POST /ssh-hosts-ui/hosts/:id/test`
   - `GET /ssh-hosts-ui/health`
-- 安全边界：只接受回环地址（`127.0.0.1`/`::1`）的请求；写请求必须带 `x-ssh-hosts-ui: 1` 头，且 `Origin` 必须是本机地址，普通跨站表单/脚本无法直接调用。
+- 安全边界：路由显式要求 `auth: 'required'`，外层 handler 仅放行 `peer.principal.kind === 'owner'` 的请求（无 Peer 或非 owner 返回 403 `FORBIDDEN`，不进入原 handler）；原 handler 只接受回环地址（`127.0.0.1`/`::1`）的请求；写请求必须带 `x-ssh-hosts-ui: 1` 头，且 `Origin` 必须是本机地址，普通跨站表单/脚本无法直接调用。
 - 端点状态写在 `<dataDir>/ui-route.json`；页面打不开时先看这里的 `ok`/`reason`，再确认是否需要重启 DSH。
 
 ---
@@ -589,7 +589,7 @@ AES-256-GCM + 0600 只防误读、防备份泄露，**不防同一用户下运�
 - 命令：`cwd` 必须落在 `allowedPaths`；`deniedPaths` 中的路径即使出现在命令参数中也会拒绝；`strictCommandPaths: true` 时进一步拒绝所有越界绝对路径参数。
 - 命令写入守卫：`>`/`tee`/`sed -i`/`cp`/`mv`/`rm`/`touch`/`chmod` 等明显写文件的命令，要求 cwd 和路径参数都在 `editablePaths` 内；这是为了防止 Agent 用 `ssh_exec` 绕过文件工具。可用 `guardCommandEdits: false` 关闭，但不建议。临时目录默认也在 `editablePaths` 内，所以 `cwd=/tmp` 的过程文件命令可以直接执行。
 - 命令是 shell，**无法**做文件系统级沙箱；路径扫描是保守启发式，不是安全边界。真正的边界是服务器账号权限 + 允许的主机清单。需要强保证时，给 SSH 用户只授予 `editablePaths` 的写权限。
-- 主机身份（`host/port/username`）、`allowedPaths`、`editablePaths`、`privateKeyPath` 和只读/指纹策略在创建后锁定：模型不能通过 `ssh_host_update` 把已保存的密码发往另一台服务器、扩大读写范围、指向其他本机密钥，或关闭只读。需要变更时由用户改 `hosts.json`，或在 Web「SSH 服务器」页面编辑（该页面只接受本机回环请求）；模型工具仍然拒绝这些字段。
+- 主机身份（`host/port/username`）、`allowedPaths`、`editablePaths`、`privateKeyPath` 和只读/指纹策略在创建后锁定：模型不能通过 `ssh_host_update` 把已保存的密码发往另一台服务器、扩大读写范围、指向其他本机密钥，或关闭只读。需要变更时由用户改 `hosts.json`，或在 Web「SSH 服务器」页面编辑（该页面只接受 owner Peer 且要求本机回环请求）；模型工具仍然拒绝这些字段。
 
 ### 6.4 会话 / 服务器使用授权
 
@@ -608,12 +608,12 @@ AES-256-GCM + 0600 只防误读、防备份泄露，**不防同一用户下运�
 - 同一目标并发发起的多个首次调用共享一个授权请求，不会弹出多张卡片。
 - 审批服务缺失、调用没有关联会话/Agent、用户取消或超时都**失败关闭**：不执行任何远程操作。无头/后台组合没有应答者时，插件会一直拒绝；需要无人值守时由用户显式配置 `sessionConsent: allow`。
 - `sessionConsent: deny` 会拒绝所有 `ssh_*` 工具，且不弹审批。
-- 「完全权限」会话（审批策略 `never`）**无法弹出审批框**：`trustFullAccess` 为 `true`（默认）时，插件直接记一条本进程内的授权并继续，否则这些调用会一直失败关闭。判定方式是读取 Harness 的 `approval` 服务（`effectivePolicy(session) === 'never'`）与 `sandboxPolicy` 服务（`resolve({ session }).mode`）；任一服务缺失或返回异常都按 `ask` 处理。
+- 「完全权限」会话（审批策略 `never`）**无法弹出审批框**：`trustFullAccess` 为 `true`（默认）时，插件直接记一条本进程内的授权并继续，否则这些调用会一直失败关闭。判定方式是先读取 Harness `approval` 服务的公开 `overrideOf(session)`，没有 override 时回退读取 `effectivePolicy(session)`，同时读取 `sandboxPolicy.resolve({ session }).mode`；任一服务缺失或返回异常都按“未知”处理，不会自动放宽权限。
 - 高风险命令审批（6.5）是独立的一层：即使服务器已在会话内获授权，命中危险命令仍要再次逐次批准。
 
 ### 6.5 高风险命令审批
 
-命中以下任一模式时，默认通过 `ctx.approval.request()` 请求一次性人工批准：
+命中以下任一模式时，默认通过可选 `approval` 服务的 `request()` 请求一次性人工批准（插件经 `ctx.get('approval')` 取得该服务）：
 
 `rm -r/-f`、`mkfs`、`dd of=/dev/`、`shutdown/reboot/poweroff/halt`、`systemctl stop/disable/mask`、`kill -9`、`userdel/groupdel`、`passwd`、`chmod 777 /`、`chown -R /`、`iptables -F/ufw disable/nft flush`、`truncate -s 0`、写 `/etc/`、`crontab -r`、`docker system prune/volume rm/rm -f`、`kubectl delete`、`DROP/TRUNCATE DATABASE/TABLE`、`curl|sh`、`sudo`、`su root`、`git reset --hard/clean -f`、`npm publish`、`terraform destroy/apply`、fork 炸弹。
 
@@ -714,7 +714,7 @@ TOFU + 后续严格比对；不提供“本次忽略”开关。指纹变更必�
 - Windows 上 `chmod 0600` 语义有限，ACL 收紧是 best-effort（`icacls` 失败不阻断操作）。
 - 主机管理既可以通过 Agent 工具完成，也可以在 Web「SSH 服务器」页面手动完成；页面与工具写的是同一份 `hosts.json`，两边不要同时编辑。
 - 命令历史面板只展示审计里的元数据（命令/路径/退出码/耗时），不保存命令输出；输出仍在会话里。
-- `/ssh-hosts-api/history` 与其它 Web 路由同源、只读；`/ssh-hosts-ui` 的写接口只接受本机回环请求并要求 `x-ssh-hosts-ui: 1` 头。两者都只适合本机可信环境；暴露到局域网前请确认 `audit.log` 内容可以给该网络的人看到。
+- `/ssh-hosts-api/history` 与其它 Web 路由同源、只读；历史与管理两条前缀路由都显式要求 `auth: 'required'` 并只放行 owner Peer，原 handler 只接受本机回环请求；`/ssh-hosts-ui` 的写接口另要求 `x-ssh-hosts-ui: 1` 头与本机 `Origin`。两者都只适合本机 owner 可信环境；暴露到局域网前请确认 `audit.log` 内容可以给该网络的人看到。
 - 命令历史里的服务器下拉框按 `host.host`（IP/地址）归并，显示当前别名；同一 IP 的不同端口/别名共用一行。旧版本写入、没有 `hostId` 的记录无法总是自动映射：别名如果是 `ssh-<IP>`、`<IP 用 - 连接>` 或 `<IP>` 且唯一对应当前主机，会归并到该地址；其它旧别名保留当时的名字，只出现在「全部服务器」下。
 - `ssh_upload`/`ssh_download` 的本地根默认只有会话工作区、`localRoots` 和 `<dataDir>/transfers`；不要为了省事把 `C:\` 加进 `localRoots`。
 - 会话/服务器授权只保存在 Harness 进程内：重启进程会重新询问；插件不做「永久记住这台服务器」的授权存储。多开一个会话、或子 Agent 新建会话，都会重新申请。
@@ -726,23 +726,25 @@ TOFU + 后续严格比对；不提供“本次忽略”开关。指纹变更必�
 
 ---
 
-## 9. 兼容性说明（按实际 API 核对）
+## 9. 兼容性说明（1.3.1 · DSH 0.4.0-rc.1）
 
-开发和验证基于 DSH `0.2.1-rc.2` 的实际安装包，而不是凭记忆：
+本版以 DSH `0.4.0-rc.1` 当前安装包的源码与类型为兼容基线：
 
 - 插件入口采用命名导出：`export const name`、`export const inject = ['tools']`、`export const Config`、`export function apply(ctx, config)`；没有 `export default`。
 - 工具用 `@deepseek-ai/dsh-tools` 的 `defineTool({ name, description, parameters, output, execute, presentCall, presentResult })`；`parameters` 使用其 schema DSL，输出 schema 的必填字段用属性上的 `required: true`（不是顶层 `required` 数组）。
-- 高风险审批调用 `ctx.approval.request()`（`ctx.get('approval')` 可选获取），返回 `'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'`；只有 `allowed-once` 放行。
-- 会话权限预设从两个可选服务读取：`ctx.get('approval').effectivePolicy(session)`（`ask`/`never`）与 `ctx.get('sandboxPolicy').resolve({ session }).mode`（`read-only`/`workspace-write`/`danger-full-access`）。任一服务缺失、方法不存在或抛错都退化为“未知”，按旧的 `ask` 行为处理，不会因为 API 变化而自动放宽权限。
+- 0.4.0 的内置 Web Client 不再消费 `presentCall`/`presentResult`，工具调用会回退为通用卡片；插件当前保留这些回调，未做 `tool.call.toolview` 卡片迁移，不影响工具执行与结果内容。
+- 高风险审批经可选 `approval` 服务的 `request()` 调用（插件经 `ctx.get('approval')` 获取），返回 `'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'`；只有 `allowed-once` 放行。
+- 会话权限预设从两个可选服务读取：优先 `approval.overrideOf(session)`（`ask`/`never`），无 override 时回退 `approval.effectivePolicy(session)`，以及 `sandboxPolicy.resolve({ session }).mode`（`read-only`/`workspace-write`/`danger-full-access`）。任一服务缺失、方法不存在或抛错都退化为“未知”，不会自动放宽权限。
 - 提权执行在 `ssh_exec` 内完成：`sudo -n -H -p ""`（NOPASSWD）或 `sudo -S -k -H -p ""`（密码模式）+ `sh -c '<command>'`，密码只写入 SSH channel 的 stdin。`sudo` 本身不是 PTY 会话，因此不支持需要 TTY 的 sudo 配置。
 - 会话/服务器授权复用同一审批 seam：从 `exec.agent.session.id` 取会话身份，从 `ssh_*` 参数里的 `server` 经 `HostStore.find()` 解析成稳定主机 `id`，再按 `session:<id>|server:<host id>` 记住本次进程内的批准；审批服务本身只支持一次性授权，所以「本会话后续不再问」是插件自己的内存缓存，不落盘。
-- `ToolDefinition.timeoutMs` 在该版本是**声明式**的，注册表不负责超时；因此 `ssh_exec` 自己实现定时器、channel 销毁和部分输出保留。
+- 工具未声明 `ToolDefinition.timeoutMs`；`ssh_exec` 自己实现定时器、channel 销毁和部分输出保留。
 - `ssh2` 是 CommonJS 包；插件用默认导入再解构 `Client`，避免 ESM 命名导入在部分 Node 版本下失败。
 - 插件以 bundle 形式安装：`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，安装后 profile 的 `--dump-config` 中会出现 `ssh-hosts` 行。
-- 依赖策略：`ssh2` 与 `@deepseek-ai/schemastery` 是普通依赖；`@deepseek-ai/dsh-tools`、`@deepseek-ai/cordis` 是 peerDependency，由 Harness 安装提供的运行时解析映射加载，避免重复打包 Harness 包。
+- 依赖策略：`ssh2` 与 `@deepseek-ai/schemastery` 是普通依赖；`@deepseek-ai/dsh-tools ^0.4.0-rc.1`、`@deepseek-ai/cordis >=4.0.0 <5.0.0` 是 peerDependency，由 Harness 安装提供的运行时解析映射加载，避免重复打包 Harness 包；`package-lock.json` 不再锁定旧 DSH peer 包。
 - Web 半边不参与 `tsc` 构建：`client/index.js` 是手写 ESM，通过 `window.__ModuleLoader__.load` 注册，由 `package.json` 的 `dsh.client`（`platform: "web"`、`immediately: true`）声明，并用 `ctx.slots.inject` 挂到 `sidebar.footer.action`、`shell.overlay`、`sidebar.panellist` 与 `main`。
-- Web 数据由 Host 侧注册的两个前缀路由提供：只读的 `/ssh-hosts-api`（历史）和本机写接口 `/ssh-hosts-ui`（服务器管理），都通过 `ctx.get('webServer').register({ kind: 'prefix', ... })` 挂载，并等待 `webServer` 服务就绪；没有 webServer 的组合（headless profile）自动跳过，不影响工具。
+- Web 数据由 Host 侧注册的两个前缀路由提供：只读的 `/ssh-hosts-api`（历史）和本机写接口 `/ssh-hosts-ui`（服务器管理），都通过 `ctx.get('webServer').register({ kind: 'prefix', ... })` 挂载，并等待 `webServer` 服务就绪；没有 webServer 的组合（headless profile）自动跳过，不影响工具。两条路由都显式设置 `auth: 'required'`，外层 handler 仅在 `peer?.principal?.kind === 'owner'` 时转交原 handler；无 Peer 或非 owner 返回 403 `FORBIDDEN`（`owner access required`）且不执行原 handler；回环地址、本机 `Origin` 与 `x-ssh-hosts-ui` 写入头检查仍保留。
 - Web 抽屉/面板使用宿主 CSS 变量（`--dsw-alias-*`、`--dsh-frame-overlay-top`）适配深浅色和 Windows/macOS 标题栏，不修改宿主代码。
+- 所有 `ssh_*` 工具未声明 `ToolDefinition.host`；当前 DSH 在会话使用非本机执行主机时，对本机工具调用会在执行前报 `HOST_UNSUPPORTED`。插件经 `ssh2` 自行连接目标服务器，纯本机会话不受影响；如未来需支持执行主机工作区，可再为工具声明 `host: 'explicit'` 或 `'independent'`。
 
 如果升级 DSH 后出现 `defineTool`/审批 API 变化，优先以 `dsh --profile <name> --dump-config-schema` 和安装目录下的 `lib/types/*.d.ts` 为准，并相应调整 `src/dsh.d.ts`。
 

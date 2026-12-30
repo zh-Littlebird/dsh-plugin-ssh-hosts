@@ -4,8 +4,8 @@
  * Both the command-history endpoint and the server-management API mount under
  * one prefix route each, so they need the same low-level pieces: prefix route
  * registration that waits for `webServer`, bounded JSON responses, a bounded
- * request body reader, and the loopback/CSRF checks that keep the management
- * API usable only from this machine and this page.
+ * request body reader, the owner-Peer guard, and the loopback/CSRF checks that
+ * keep the management API usable only from the Host owner on this machine.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -15,10 +15,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { DebugLogger } from './redact.js'
 import { SshHostsError } from './types.js'
 
+/** Minimal Peer shape needed by the route guard; DSH 0.4 PeerScope carries `principal.kind`. */
+export interface WebPeerLike {
+  readonly principal?: { readonly kind?: string }
+}
+
 export interface WebRouteLike {
   kind: 'prefix'
   path: string
-  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+  /** Explicitly require an authenticated Peer; WebServer's own default is also `required`. */
+  auth: 'required'
+  handler: (req: IncomingMessage, res: ServerResponse, peer?: WebPeerLike) => void | Promise<void>
 }
 
 export interface WebServerLike {
@@ -73,7 +80,26 @@ export interface PrefixRouteOptions {
  * composition without a web server (headless profiles) simply skips it.
  */
 export function registerPrefixRoute(ctx: Context, options: PrefixRouteOptions): void {
-  const route: WebRouteLike = { kind: 'prefix', path: options.path, handler: options.handler }
+  const route: WebRouteLike = {
+    kind: 'prefix',
+    path: options.path,
+    auth: 'required',
+    handler(req, res, peer) {
+      // Authentication alone is not ownership: a shared or remote non-owner
+      // Peer must never reach the SSH management handlers or their defenses.
+      if (peer?.principal?.kind !== 'owner') {
+        sendJson(res, 403, {
+          error: {
+            code: 'FORBIDDEN',
+            message: 'owner access required',
+            hint: '该 SSH 管理接口只允许 DSH owner Peer 访问；请在本机 owner 页面中操作。',
+          },
+        })
+        return
+      }
+      return options.handler(req, res)
+    },
+  }
 
   const attach = (owning: Context, mode: string): (() => void) => {
     const webServer = resolveWebServer(owning)

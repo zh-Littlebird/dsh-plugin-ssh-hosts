@@ -5,6 +5,8 @@ import test from 'node:test'
 import { HostStore, toHostView, toManagedHostView } from '../src/hosts.js'
 import { tempDir } from './helpers.js'
 
+const PINNED_FINGERPRINT = 'SHA256:' + 'A'.repeat(43) + '='
+
 test('adds, lists, updates, removes, and persists hosts', async () => {
   const dir = await tempDir()
   const store = new HostStore(dir)
@@ -78,9 +80,9 @@ test('managed updates may change locked fields and clear stale fingerprints', as
   assert.equal(moved.fingerprint, null, 'identity change clears the old TOFU fingerprint')
 
   const pinned = await store.updateManaged(host.id, {
-    hostKeyFingerprint: 'SHA256:0vWs8CTSK4QhmC89cDzYnAP+fWsaXDLwEYjKtUriUgc',
+    hostKeyFingerprint: PINNED_FINGERPRINT,
   })
-  assert.equal(pinned.fingerprint?.sha256, 'SHA256:0vWs8CTSK4QhmC89cDzYnAP+fWsaXDLwEYjKtUriUgc')
+  assert.equal(pinned.fingerprint?.sha256, PINNED_FINGERPRINT)
 
   const policied = await store.updateManaged(host.id, { allowedPaths: ['~/app'], editablePaths: ['/srv/app'], readOnly: true })
   assert.deepEqual(policied.allowedPaths, ['~/app'])
@@ -98,9 +100,9 @@ test('accepts a pre-trusted SHA256 host-key fingerprint', async () => {
     host: '10.0.0.11',
     username: 'deploy',
     authType: 'password',
-    hostKeyFingerprint: 'SHA256:0vWs8CTSK4QhmC89cDzYnAP+fWsaXDLwEYjKtUriUgc',
+    hostKeyFingerprint: PINNED_FINGERPRINT,
   })
-  assert.equal(host.fingerprint?.sha256, 'SHA256:0vWs8CTSK4QhmC89cDzYnAP+fWsaXDLwEYjKtUriUgc')
+  assert.equal(host.fingerprint?.sha256, PINNED_FINGERPRINT)
   assert.equal(host.fingerprintPolicy, 'strict')
   await assert.rejects(
     () => store.add({ alias: 'bad-fp', host: '10.0.0.12', username: 'deploy', authType: 'password', hostKeyFingerprint: 'nope' }),

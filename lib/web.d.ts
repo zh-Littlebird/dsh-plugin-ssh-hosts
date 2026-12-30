@@ -4,16 +4,24 @@
  * Both the command-history endpoint and the server-management API mount under
  * one prefix route each, so they need the same low-level pieces: prefix route
  * registration that waits for `webServer`, bounded JSON responses, a bounded
- * request body reader, and the loopback/CSRF checks that keep the management
- * API usable only from this machine and this page.
+ * request body reader, the owner-Peer guard, and the loopback/CSRF checks that
+ * keep the management API usable only from the Host owner on this machine.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
 import type { DebugLogger } from './redact.js';
+/** Minimal Peer shape needed by the route guard; DSH 0.4 PeerScope carries `principal.kind`. */
+export interface WebPeerLike {
+    readonly principal?: {
+        readonly kind?: string;
+    };
+}
 export interface WebRouteLike {
     kind: 'prefix';
     path: string;
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
+    /** Explicitly require an authenticated Peer; WebServer's own default is also `required`. */
+    auth: 'required';
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: WebPeerLike) => void | Promise<void>;
 }
 export interface WebServerLike {
     register(route: WebRouteLike): () => void;

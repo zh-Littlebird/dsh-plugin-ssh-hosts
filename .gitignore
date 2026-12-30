@@ -4,3 +4,5 @@ dist-test/
 *.tgz
 *.log
 .DS_Store
+.ssh-e2e-data/
+.ssh-harness-data/
